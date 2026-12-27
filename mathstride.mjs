@@ -1,0 +1,67 @@
+// Typed-array adapter for the same Blood exports used by native callers.
+export async function createMathstride(source = new URL('./mathstride.wasm', import.meta.url)) {
+  if (source instanceof URL || typeof source === 'string') {
+    const response = await fetch(source)
+    if (!response.ok) throw Error('Failed to load Mathstride: ' + response.status)
+    source = await response.arrayBuffer()
+  }
+  const wasm = await WebAssembly.instantiate(source)
+  const e = (wasm.instance ?? wasm).exports
+  e.__wasm_call_ctors?.()
+
+  function positive(n) {
+    if (!Number.isSafeInteger(n) || n < 1 || n > 0xffffffff) throw RangeError('Expected a positive uint32')
+    return n
+  }
+
+  // All slices start on aligned boundaries. Copy results before releasing the block.
+  function call(inputs, Type, capacity, run) {
+    const aligned = n => Math.ceil(n / 16) * 16
+    const size = inputs.reduce((n, a) => n + aligned(a.byteLength), aligned(capacity * Type.BYTES_PER_ELEMENT))
+    if (size > 128 * 1024 * 1024) throw RangeError('Browser adapter limit is 128 MiB per call')
+    const bytes = Math.max(16, size)
+    const base = e.blood_alloc(bytes, 16)
+    if (!base) throw RangeError('Insufficient WebAssembly memory')
+    try {
+      let ptr = base
+      const args = []
+      for (const input of inputs) {
+        new Uint8Array(e.memory.buffer, ptr, input.byteLength).set(
+          new Uint8Array(input.buffer, input.byteOffset, input.byteLength))
+        args.push(ptr, input.length)
+        ptr += aligned(input.byteLength)
+      }
+      const length = run(args, ptr, capacity)
+      if (length < 0 || length > capacity) throw RangeError('Invalid mathstride input')
+      return new Type(e.memory.buffer, ptr, length).slice()
+    } finally {
+      e.blood_free(base, bytes)
+    }
+  }
+
+  function validate(a) {
+    if (!(a instanceof Float64Array) || !a.length) throw TypeError('Expected nonempty Float64Array')
+  }
+  function checked(code, size) {
+    if (code !== 1) throw RangeError(code === -2 ? 'Degenerate input or overflow' : 'Check dimensions and finite values')
+    return size
+  }
+  return {
+    summary(a) {
+      validate(a)
+      const [sum,mean,variance,min,max] = call([a],Float64Array,5,(args,p,n)=>checked(e.mt_summary(...args,p,n),5))
+      return {sum,mean,variance,min,max}
+    },
+    fit(x,y) {
+      validate(x); validate(y)
+      const [slope,intercept] = call([x,y],Float64Array,2,(args,p,n)=>checked(e.mt_fit(...args,p,n),2))
+      return {slope,intercept}
+    },
+    multiply(a,b,m,k,n) {
+      validate(a); validate(b)
+      positive(m); positive(k); positive(n)
+      if (a.length!==m*k || b.length!==k*n) throw RangeError('Shape mismatch')
+      return call([a,b],Float64Array,m*n,(args,p,size)=>checked(e.mt_multiply(...args,m,k,n,p,size),size))
+    }
+  }
+}
