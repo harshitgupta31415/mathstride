@@ -72,6 +72,31 @@ export async function createMathstride(source = new URL('./mathstride.wasm', imp
       }
       return {folds,predicted,metrics:this.errors(y.subarray(initial),predicted)}
     },
+
+    // Estimate a robust trend by repeatedly downweighting large residuals.
+    robustFit(x,y,{delta=1.345,tolerance=1e-8,maxIterations=50}={}){
+      validate(x);validate(y)
+      if(!Number.isFinite(delta)||delta<=0||!Number.isFinite(tolerance)||tolerance<=0||
+        !Number.isInteger(maxIterations)||maxIterations<1||maxIterations>1000||
+        x.length!==y.length||x.length*maxIterations>50000000)throw RangeError('Invalid robust fit options')
+      let model=this.fit(x,y)
+      const residuals=new Float64Array(x.length),weights=new Float64Array(x.length)
+      function refresh(){
+        for(let i=0;i<x.length;i++)residuals[i]=y[i]-(model.slope*x[i]+model.intercept)
+      }
+      refresh()
+      const scale=this.mad(residuals).mad*1.4826
+      const threshold=delta*(scale||Number.EPSILON*Math.max(1,Math.abs(this.median(y))))
+      if(!Number.isFinite(threshold)||threshold===0)throw RangeError('Invalid residual scale')
+      for(let iteration=1;iteration<=maxIterations;iteration++){
+        for(let i=0;i<weights.length;i++)weights[i]=Math.min(1,threshold/Math.abs(residuals[i]))
+        const next=this.weightedFit(x,y,weights)
+        const converged=['slope','intercept'].every(k=>Math.abs(next[k]-model[k])<=tolerance*(1+Math.abs(model[k])))
+        model=next
+        refresh()
+        if(converged||iteration===maxIterations)return {...model,threshold,converged,iterations:iteration,residuals,weights}
+      }
+    },
     fitScaler(matrix,columns) {
       validate(matrix)
       positive(columns)
