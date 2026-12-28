@@ -70,6 +70,18 @@ export async function createMathstride(source = new URL('./mathstride.wasm', imp
       })
       return {covariance,correlation:constant ? null : r}
     },
+    weightedFit(x,y,weights) {
+      validate(x); validate(y); validate(weights)
+      const [slope,intercept]=call([x,y,weights],Float64Array,2,
+        (args,p,n)=>checked(e.mt_weighted_fit(...args,p,n),2))
+      return {slope,intercept}
+    },
+    weightedErrors(actual,predicted,weights) {
+      validate(actual); validate(predicted); validate(weights)
+      const [mae,rmse,bias]=call([actual,predicted,weights],Float64Array,3,
+        (args,p,n)=>checked(e.mt_weighted_errors(...args,p,n),3))
+      return {mae,rmse,bias}
+    },
     errors(actual,predicted) {
       validate(actual); validate(predicted)
       const [mae,rmse,bias]=call([actual,predicted],Float64Array,3,
