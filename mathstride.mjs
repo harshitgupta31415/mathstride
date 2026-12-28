@@ -53,6 +53,25 @@ export async function createMathstride(source = new URL('./mathstride.wasm', imp
   }
   return {
     quantiles,
+
+    // Hold out each block until every prediction for that block has been made.
+    backtest(x,y,{initial,block=1,window=initial}={}){
+      validate(x);validate(y)
+      if(x.length!==y.length||![initial,block,window].every(Number.isSafeInteger)||
+        initial<2||initial>=x.length||block<1||window<2||window>initial)
+        throw RangeError('Invalid backtest dimensions')
+      if(Math.ceil((x.length-initial)/block)*window>50000000)
+        throw RangeError('Reduce window or increase block')
+      const predicted=new Float64Array(x.length-initial),folds=[]
+      for(let i=initial;i<x.length;i+=block){
+        const end=Math.min(i+block,x.length)
+        const {slope,intercept}=this.fit(x.subarray(i-window,i),y.subarray(i-window,i))
+        for(let j=i;j<end;j++)predicted[j-initial]=intercept+slope*x[j]
+        folds.push({start:i,end,trainStart:i-window,slope,intercept,
+          ...this.errors(y.subarray(i,end),predicted.subarray(i-initial,end-initial))})
+      }
+      return {folds,predicted,metrics:this.errors(y.subarray(initial),predicted)}
+    },
     fitScaler(matrix,columns) {
       validate(matrix)
       positive(columns)
