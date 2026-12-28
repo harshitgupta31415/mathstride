@@ -97,6 +97,56 @@ export async function createMathstride(source = new URL('./mathstride.wasm', imp
         if(converged||iteration===maxIterations)return {...model,threshold,converged,iterations:iteration,residuals,weights}
       }
     },
+    interpolate(x,y,probes,{outside='error'}={}){
+      validate(x);validate(y)
+      if(!(probes instanceof Float64Array)||!['error','clamp'].includes(outside))
+        throw TypeError('Expected Float64Array probes and an error or clamp policy')
+      return call([x,y,probes],Float64Array,probes.length,(a,p,n)=>
+        checked(e.mt_interpolate(...a,Number(outside==='clamp'),p,n),n))
+    },
+
+
+    ridge(matrix,targets,columns,{penalty=1}={}){
+      validate(matrix);validate(targets);positive(columns)
+      const rows=targets.length,k=columns+1
+      if(columns>63||matrix.length!==rows*columns||!Number.isFinite(penalty)||penalty<0||
+         (rows+columns)*k*k>100000000||(rows+columns)*k>8000000)
+        throw RangeError('Check ridge inputs and workspace limits')
+      const api=this,scaler=api.fitScaler(matrix,columns)
+      function design(values,padding=0){
+        validate(values)
+        if(values.length%columns||values.length/columns*k>8000000)throw RangeError('Incomplete or oversized matrix')
+        const scaled=api.transform(values,scaler)
+        const out=new Float64Array((scaled.length/columns+padding)*k)
+        for(let i=0;i<scaled.length/columns;i++){
+          out[i*k]=1
+          out.set(scaled.subarray(i*columns,(i+1)*columns),i*k+1)
+        }
+        return out
+      }
+      const augmented=design(matrix,columns),rhs=new Float64Array(rows+columns)
+      rhs.set(targets)
+      for(let j=0;j<columns;j++)augmented[(rows+j)*k+1+j]=Math.sqrt(penalty)
+      const beta=api.leastSquares(augmented,rhs,k)
+      const coefficients=beta.slice(1)
+      let intercept=beta[0]
+      for(let j=0;j<columns;j++){
+        coefficients[j]/=scaler.scales[j]
+        intercept-=coefficients[j]*scaler.means[j]
+      }
+      if(!Number.isFinite(intercept)||!coefficients.every(Number.isFinite))throw RangeError('Coefficient overflow')
+      function predict(values){
+        const features=design(values)
+        return api.multiply(features,beta,features.length/k,k,1)
+      }
+      return {intercept,coefficients,predict,penalty}
+    },
+    leastSquares(matrix,targets,columns,{tolerance=1e-12}={}){
+      validate(matrix);validate(targets);positive(columns)
+      if(columns>64||!Number.isFinite(tolerance))throw RangeError('Invalid model options')
+      return call([matrix,targets],Float64Array,columns,(a,p,n)=>
+        checked(e.mt_lstsq(...a,columns,tolerance,p,n),columns))
+    },
     fitScaler(matrix,columns) {
       validate(matrix)
       positive(columns)
