@@ -17,7 +17,8 @@ function render(){
     if(x.length!==y.length)throw Error('Use the same number of x and y values.')
     const ddof=Number(divisor.value)
     if(ddof && y.length<2)throw Error('Sample covariance requires at least two pairs.')
-    const stats=lib.summary(y)
+    const [median,p95,p99]=lib.quantiles(y,Float64Array.of(.5,.95,.99))
+    const stats={...lib.summary(y),median,p95,p99}
     const pair=lib.paired(x,y,ddof)
     const flat=x.every(v=>v===x[0])
     const line=flat?{}:lib.fit(x,y)
