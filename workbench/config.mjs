@@ -25,6 +25,14 @@ export const config={
       "min": 1,
       "max": 50000,
       "step": 1
+    },
+    {
+      "id": "width",
+      "kind": "number",
+      "label": "Rolling statistics · window width",
+      "value": 3,
+      "min": 1,
+      "max": 50000
     }
   ]
 }

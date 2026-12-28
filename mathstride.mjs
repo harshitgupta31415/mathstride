@@ -54,6 +54,30 @@ export async function createMathstride(source = new URL('./mathstride.wasm', imp
   return {
     quantiles,
     median:values=>quantiles(values,Float64Array.of(.5))[0],
+    mad(values){
+      validate(values)
+      const [median,mad]=call([values],Float64Array,values.length+3,(a,d,n)=>
+        checked(e.mt_mad(...a,d+16,n-2,d,2),2))
+      return {median,mad,zeroSpread:mad===0}
+    },
+    rolling(width){
+      positive(width)
+      if(width>1000000)throw RangeError('Width exceeds one million')
+      const state=new Float64Array(8*width)
+      return {
+        reset(){state.fill(0)},
+        push(values){
+          if(!(values instanceof Float64Array))throw TypeError('Expected Float64Array')
+          if(!values.length)return new Float64Array()
+          // The mutable state lives in a temporary copy until the entire batch succeeds.
+          return call([values,state],Float64Array,3*values.length,([x,n,s,k],d,len)=>{
+            checked(e.mt_rolling(x,n,width,s,k,d,len),len)
+            state.set(new Float64Array(e.memory.buffer,s,k))
+            return len
+          })
+        }
+      }
+    },
     summary(a) {
       validate(a)
       const [sum,mean,variance,min,max] = call([a],Float64Array,5,(args,p,n)=>checked(e.mt_summary(...args,p,n),5))
