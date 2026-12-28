@@ -53,6 +53,24 @@ export async function createMathstride(source = new URL('./mathstride.wasm', imp
   }
   return {
     quantiles,
+    fitScaler(matrix,columns) {
+      validate(matrix)
+      positive(columns)
+      if(matrix.length%columns)throw RangeError('Incomplete matrix row')
+      const params=call([matrix],Float64Array,2*columns,
+        (args,p,n)=>checked(e.mt_scaler(...args,columns,p,n),n))
+      return {means:params.slice(0,columns),scales:params.slice(columns)}
+    },
+    transform(matrix,{means,scales},inverse=false) {
+      validate(matrix); validate(means); validate(scales)
+      if(typeof inverse!=='boolean'||means.length!==scales.length||matrix.length%means.length)
+        throw RangeError('Invalid scaler shape or direction')
+      if(means.length>4194304)throw RangeError('Scaler exceeds scratch budget')
+      const params=new Float64Array(2*means.length)
+      params.set(means);params.set(scales,means.length)
+      return call([matrix,params],Float64Array,matrix.length,
+        (args,p,n)=>checked(e.mt_transform(...args,Number(inverse),p,n),n))
+    },
     median:values=>quantiles(values,Float64Array.of(.5))[0],
     mad(values){
       validate(values)
