@@ -52,6 +52,17 @@ export async function createMathstride(source = new URL('./mathstride.wasm', imp
       const [sum,mean,variance,min,max] = call([a],Float64Array,5,(args,p,n)=>checked(e.mt_summary(...args,p,n),5))
       return {sum,mean,variance,min,max}
     },
+    paired(x,y,ddof=0) {
+      validate(x); validate(y)
+      if (ddof!==0 && ddof!==1) throw RangeError('Use 0 for population or 1 for sample')
+      let constant=false
+      const [covariance,r]=call([x,y],Float64Array,2,(args,p,n)=>{
+        const status=e.mt_paired(...args,ddof,p,n)
+        constant=status===2
+        return constant ? 2 : checked(status,2)
+      })
+      return {covariance,correlation:constant ? null : r}
+    },
     fit(x,y) {
       validate(x); validate(y)
       const [slope,intercept] = call([x,y],Float64Array,2,(args,p,n)=>checked(e.mt_fit(...args,p,n),2))
