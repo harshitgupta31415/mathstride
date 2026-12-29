@@ -51,8 +51,65 @@ export async function createMathstride(source = new URL('./mathstride.wasm', imp
     return call([values,probabilities],Float64Array,values.length+probabilities.length,
       (args,p,n)=>checked(e.mt_quantiles(...args,p,n),probabilities.length))
   }
+  const moments=new WeakMap()
+  function covariance(columns){
+    positive(columns)
+    if(columns>64)throw RangeError('At most 64 columns')
+    const size=1+columns+columns*columns
+    function absorb(right){
+      const left=moments.get(model)
+      const result=left?call([left,right],Float64Array,size,
+        (a,p,n)=>checked(e.mt_cov_merge(...a,columns,p,n),n)):right
+      moments.set(model,result)
+      return model
+    }
+    const model=Object.freeze({
+      columns,
+      get count(){return moments.get(model)?.[0]??0},
+      push(matrix){
+        validate(matrix)
+        if(matrix.length%columns||matrix.length>8000000||matrix.length*columns>100000000)
+          throw RangeError('Invalid batch size')
+        return absorb(call([matrix],Float64Array,size,
+          (a,p,n)=>checked(e.mt_cov_batch(...a,columns,p,n),n)))
+      },
+      merge(other){
+        if(!moments.has(other)||other===model||other.columns!==columns)
+          throw TypeError('Expected another accumulator of the same width')
+        const right=moments.get(other)
+        return right?absorb(right):model
+      },
+      summary(ddof=1){
+        const data=moments.get(model)
+        if(!data||![0,1].includes(ddof)||data[0]<=ddof)throw RangeError('Check row count and ddof')
+        const count=data[0],means=data.slice(1,1+columns)
+        const matrix=data.slice(1+columns).map(x=>x/(count-ddof))
+        const correlation=matrix.map((x,i)=>{
+          const j=Math.floor(i/columns),k=i%columns
+          const a=matrix[j*columns+j],b=matrix[k*columns+k]
+          if(!a||!b)return NaN
+          return j===k?1:Math.max(-1,Math.min(1,x/Math.sqrt(a)/Math.sqrt(b)))
+        })
+        return {count,means,covariance:matrix,correlation}
+      }
+    })
+    moments.set(model,null)
+    return model
+  }
   return {
-    quantiles,
+    covariance,quantiles,
+    calibrate(readings,reference,train){
+      validate(readings)
+      validate(reference)
+      const held=readings.length-train
+      if(!Number.isInteger(train)||train<2||held<1||reference.length!==readings.length)
+        throw RangeError('Expected paired readings, two training rows and a holdout')
+      const raw=call([readings,reference],Float64Array,8+2*held,(args,p,size)=>
+        checked(e.mt_calibrate(...args,train,p,size),size))
+      const score=i=>({mae:raw[i],rmse:raw[i+1],bias:raw[i+2]})
+      return {slope:raw[0],intercept:raw[1],baseline:score(2),calibrated:score(5),
+        predicted:raw.slice(8,8+held),residuals:raw.slice(8+held)}
+    },
 
     // Hold out each block until every prediction for that block has been made.
     backtest(x,y,{initial,block=1,window=initial}={}){
